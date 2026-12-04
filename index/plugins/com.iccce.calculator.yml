@@ -1,0 +1,13 @@
+id: com.iccce.calculator
+name: 计算器
+version: 1.0.0
+description: 在主界面工具栏组件库中提供计算器组件，支持四则运算、括号与实时结果预览
+author: qyq007
+entranceAssembly: ICCCalc.dll
+url: https://github.com/qyq007/ICC-CE-CALC
+repoOwner: qyq007
+repoName: ICC-CE-CALC
+downloadPath: releases/download/v{version}/com.iccce.calculator.icpx
+iconPath: ""
+readmePath: README.md
+dependencies: []
