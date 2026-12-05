@@ -497,6 +497,70 @@ function buildComment({ decision, mergeState, approvalError, indexRebuildDispatc
  * 入口
  * ------------------------------------------------------------------ */
 
+/**
+ * workflow_run 触发时，找到本次检查对应的 PR。
+ *
+ * 只读分类工作流（auto-approve-classifier.yml）完成后，本工作流被触发；
+ * 这里通过 run 的 head SHA 定位 PR，并确认 PR 当前最新提交仍是该 SHA——
+ * 若期间有新的 push，则跳过本次自动审批，交给下一次分类触发重新检查。
+ *
+ * @returns {Promise<{pr?: object, skip?: string}>}
+ */
+async function resolveWorkflowRunPullRequest({ github, context, info, warn }) {
+  const { owner, repo } = context.repo;
+  const run = context.payload.workflow_run;
+  if (run.event !== 'pull_request') {
+    info(`workflow_run 的来源事件是 ${run.event}，只处理 pull_request，跳过自动审批。`);
+    return { skip: 'not-a-pull-request-run' };
+  }
+
+  const headSha = run.head_sha;
+  const candidates = Array.isArray(run.pull_requests) ? run.pull_requests : [];
+  let match = candidates.find((item) => item && item.head && item.head.sha === headSha) || null;
+
+  if (!match) {
+    // fork PR 的 pull_requests 列表可能为空，且 head 提交属于 fork、不在本仓库，
+    // 因此在开放 PR 中按 head SHA 查找。
+    try {
+      const openPullRequests = await github.paginate(github.rest.pulls.list, {
+        owner,
+        repo,
+        state: 'open',
+        per_page: 100,
+      });
+      match =
+        openPullRequests.find(
+          (item) => item && item.state === 'open' && !item.merged_at && item.head && item.head.sha === headSha,
+        ) || null;
+    } catch (error) {
+      warn(`查找关联 PR 失败：${error && error.message}`);
+      return { skip: 'pull-request-not-found' };
+    }
+  }
+
+  if (!match) {
+    info(`提交 ${String(headSha).slice(0, 7)} 没有对应的开放 PR，跳过自动审批。`);
+    return { skip: 'no-associated-pr' };
+  }
+
+  try {
+    const { data } = await github.rest.pulls.get({ owner, repo, pull_number: match.number });
+    if (!data || data.state !== 'open' || data.merged_at) {
+      info(`PR #${match.number} 已关闭或已合并，跳过自动审批。`);
+      return { skip: 'pr-not-open' };
+    }
+    if (!data.head || data.head.sha !== headSha) {
+      info(`PR #${match.number} 的最新提交已变化，跳过本次自动审批（新的 push 会再次触发检查）。`);
+      return { skip: 'head-changed' };
+    }
+    info(`workflow_run 触发：检查 PR #${match.number}（${data.title}）`);
+    return { pr: data };
+  } catch (error) {
+    warn(`读取 PR #${match.number} 失败：${error && error.message}`);
+    return { skip: 'pull-request-not-found' };
+  }
+}
+
 async function main({ github, context, core, options }) {
   const opts = { ...readOptions(), ...(options || {}) };
   const info = (message) => (core ? core.info(message) : console.log(message));
@@ -504,6 +568,14 @@ async function main({ github, context, core, options }) {
 
   const { owner, repo } = context.repo;
   let pr = context && context.payload ? context.payload.pull_request : null;
+
+  if (!pr && context && context.payload && context.payload.workflow_run) {
+    const resolved = await resolveWorkflowRunPullRequest({ github, context, info, warn });
+    if (resolved.skip) {
+      return { action: 'skipped', reason: resolved.skip };
+    }
+    pr = resolved.pr;
+  }
 
   if (!pr) {
     // workflow_dispatch：允许手动指定 PR 编号，给工作流上线前就存在的 PR 补跑。
@@ -543,6 +615,11 @@ async function main({ github, context, core, options }) {
   if (!pr.head || !pr.head.repo) {
     info('无法访问 PR head 仓库，跳过自动审批。');
     return { action: 'skipped', reason: 'head-repo-unavailable' };
+  }
+
+  if (!pr.base || pr.base.ref !== 'main') {
+    info('PR 的目标分支不是 main，跳过自动审批。');
+    return { action: 'skipped', reason: 'base-branch' };
   }
 
   const headRepo = pr.head.repo;
@@ -627,6 +704,7 @@ async function main({ github, context, core, options }) {
 
 module.exports = {
   main,
+  resolveWorkflowRunPullRequest,
   readOptions,
   parseTopLevelBlocks,
   diffBlocks,

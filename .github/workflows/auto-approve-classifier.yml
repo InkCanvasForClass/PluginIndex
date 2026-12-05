@@ -1,0 +1,21 @@
+# 只读分类工作流：在 PR 事件上运行（无写权限、无 secrets、不执行 PR 代码）。
+# 它唯一的用途是「完成时」触发带写权限的 Auto Approve Plugin Updates（workflow_run），
+# 真正的分类、批准、合并在那个工作流里基于 API 数据完成。
+name: Auto Approve Classifier
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    name: Hand off to privileged workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: No-op
+        run: echo "Pull request event recorded. The privileged workflow will classify it."

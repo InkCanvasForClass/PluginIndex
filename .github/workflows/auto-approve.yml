@@ -1,27 +1,29 @@
-name: Auto Approve Plugin Updates
-
 # 自动审批「只改了版本号 / 插件描述」的插件条目 PR。
 #
 # 触发方式：
-#   - pull_request_target：PR 被打开 / 重新打开 / 推送新提交 / 转为可审核时自动运行；
-#   - workflow_dispatch：手动指定 PR 编号补跑（用于工作流上线前就已存在的 PR）。
+#   - workflow_run：只读分类工作流（.github/workflows/auto-approve-classifier.yml）在 PR 事件后完成时触发；
+#     之所以拆成两个工作流，是因为 GitHub 默认禁止公开仓库的 PR 事件直接使用带写权限的 pull_request_target。
+#   - workflow_dispatch：手动指定 PR 编号补跑（给工作流上线前就存在的 PR）。
 #
 # 安全模型：
-#   - 使用 pull_request_target，这样来自 fork 的 PR 也能拿到可写 token；
-#   - 但工作流始终 checkout 基线分支（main）的代码，绝不 checkout、也绝不执行 PR 里的代码；
-#   - PR 里的 YAML 只按纯文本读取比较（见 .github/scripts/auto-approve.js），不解析、不执行。
+#   - 本工作流只 checkout 默认分支（基线）代码，绝不 checkout 或执行 PR 代码；
+#   - PR 文件内容只通过 API 作为纯文本读取比较；
+#   - 只有 version / description 这类不影响运行行为的字段发生变化才会自动批准并合并；
+#   - 批准和合并都会锁定 PR 的 head SHA，检查期间若有新提交则中止。
 #
-# 白名单字段与开关可通过仓库变量调整（Settings → Secrets and variables → Actions → Variables）：
-#   AUTO_APPROVE_ENABLED  默认 true  —— 设为 false 完全关闭自动审批
-#   AUTO_APPROVE_MERGE    默认 true  —— 设为 false 只自动批准，不自动合并
-#   AUTO_APPROVE_FIELDS   默认 version,description —— 允许自动通过的字段，逗号分隔
+# 可配置的仓库变量（Settings → Secrets and variables → Actions → Variables）：
+#   AUTO_APPROVE_ENABLED   默认 true  —— 总开关
+#   AUTO_APPROVE_MERGE     默认 true  —— 自动通过后是否自动合并，false 则只批准
+#   AUTO_APPROVE_FIELDS    默认 version,description —— 允许自动通过的字段，逗号分隔
 #
-# 注意：本文件必须存在于 main 分支才会生效（PR 未被合并前不会对自身运行）。
+# 注意：本文件必须存在于 main 分支才会生效。
+
+name: Auto Approve Plugin Updates
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: ["Auto Approve Classifier"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -29,43 +31,33 @@ on:
         required: true
 
 permissions:
-  contents: write # 合并 PR
-  pull-requests: write # 批准 / 读取 PR 信息
-  issues: write # 在 PR 中留言
-  actions: write # 合并后触发 index 重新生成
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
 
 concurrency:
-  group: auto-approve-${{ github.event.pull_request.number || github.event.inputs.pr_number || github.run_id }}
-  cancel-in-progress: true
+  group: auto-approve-${{ github.event.workflow_run.head_sha || github.event.inputs.pr_number || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   auto-approve:
     name: Classify and approve
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo != null &&
-       github.event.pull_request.user.type != 'Bot')
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
     steps:
-      - name: Checkout base branch (trusted code only)
+      - name: Checkout base branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}
-          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
 
-      - name: Classify changes and auto-approve
+      - name: Run auto approve
         uses: actions/github-script@v7
-        env:
-          AUTO_APPROVE_ENABLED: ${{ vars.AUTO_APPROVE_ENABLED || 'true' }}
-          AUTO_APPROVE_MERGE: ${{ vars.AUTO_APPROVE_MERGE || 'true' }}
-          AUTO_APPROVE_FIELDS: ${{ vars.AUTO_APPROVE_FIELDS || 'version,description' }}
         with:
-          # 默认用 GITHUB_TOKEN 批准/合并；如果分支保护要求维护者本人批准，
-          # 可添加 AUTO_APPROVE_TOKEN secret 并改成：github-token: ${{ secrets.AUTO_APPROVE_TOKEN }}
           script: |
             const path = require('path');
-            const scriptPath = path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'auto-approve.js');
-            await require(scriptPath).main({ github, context, core });
+            const { main } = require(path.join(process.env.GITHUB_WORKSPACE, '.github', 'scripts', 'auto-approve.js'));
+            await main({ github, context, core });

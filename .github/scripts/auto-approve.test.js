@@ -331,6 +331,19 @@ function createContext({ headSha = 'head-sha', baseSha = 'base-sha' } = {}) {
   };
 }
 
+function workflowRunContext({ headSha = 'head-sha', event = 'pull_request', prs = [] } = {}) {
+  return {
+    repo: { owner: 'InkCanvasForClass', repo: 'PluginIndex' },
+    payload: {
+      workflow_run: {
+        event,
+        head_sha: headSha,
+        pull_requests: prs,
+      },
+    },
+  };
+}
+
 function pullRequestData(overrides = {}) {
   return {
     number: 21,
@@ -360,6 +373,7 @@ function createFakeGithub({
   reviews = [],
   comments = [],
   pullRequest = null,
+  openPulls = [],
   mergeError = null,
   mergeErrors = [],
   dispatchError = null,
@@ -370,6 +384,10 @@ function createFakeGithub({
     paginate: async (method, params) => (await method(params)).data,
     rest: {
       pulls: {
+        list: async (params) => {
+          calls.push(['listPulls', params]);
+          return { data: openPulls };
+        },
         get: async (params) => {
           calls.push(['getPull', params]);
           if (!pullRequest) {
@@ -761,5 +779,101 @@ test('main：草稿 PR 跳过', async () => {
   });
 
   assert.equal(result.action, 'skipped');
+  assert.deepEqual(calls, []);
+});
+
+test('main：workflow_run 触发时检查对应 PR 并自动合并', async () => {
+  const { github, calls } = createFakeGithub({
+    pullRequest: pullRequestData(),
+    files: [{ filename: PLUGIN_PATH, status: 'modified' }],
+    baseFiles: { [PLUGIN_PATH]: pluginYaml() },
+    headFiles: { [PLUGIN_PATH]: pluginYaml({ version: '2.0.0' }) },
+  });
+
+  const result = await main({
+    github,
+    context: workflowRunContext({ prs: [{ number: 21, head: { sha: 'head-sha' } }] }),
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'auto-approved');
+  assert.equal(result.merged, true);
+  assert.equal(callNames(calls)[0], 'getPull');
+  assert.equal(calls.find(([name]) => name === 'getPull')[1].pull_number, 21);
+});
+
+test('main：workflow_run 的 pull_requests 为空时在开放 PR 中查找', async () => {
+  const { github, calls } = createFakeGithub({
+    pullRequest: pullRequestData(),
+    openPulls: [pullRequestData()],
+    files: [{ filename: PLUGIN_PATH, status: 'modified' }],
+    baseFiles: { [PLUGIN_PATH]: pluginYaml() },
+    headFiles: { [PLUGIN_PATH]: pluginYaml({ version: '2.0.0' }) },
+  });
+
+  const result = await main({
+    github,
+    context: workflowRunContext({ prs: [] }),
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'auto-approved');
+  assert.equal(result.merged, true);
+  assert.equal(callNames(calls)[0], 'listPulls');
+  assert.equal(calls.find(([name]) => name === 'listPulls')[1].state, 'open');
+});
+
+test('main：workflow_run 的最新提交与 PR 当前提交不一致时跳过', async () => {
+  const { github, calls } = createFakeGithub({
+    pullRequest: pullRequestData({
+      head: { sha: 'newer-sha', ref: 'patch-1', repo: { owner: { login: 'contributor' }, name: 'PluginIndex' } },
+    }),
+    files: [{ filename: PLUGIN_PATH, status: 'modified' }],
+  });
+
+  const result = await main({
+    github,
+    context: workflowRunContext({ prs: [{ number: 21, head: { sha: 'head-sha' } }] }),
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'skipped');
+  assert.equal(result.reason, 'head-changed');
+  assert.ok(!callNames(calls).includes('merge'));
+  assert.ok(!callNames(calls).includes('createReview'));
+});
+
+test('main：workflow_run 来源不是 pull_request 时跳过', async () => {
+  const { github, calls } = createFakeGithub();
+
+  const result = await main({
+    github,
+    context: workflowRunContext({ event: 'push' }),
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'skipped');
+  assert.equal(result.reason, 'not-a-pull-request-run');
+  assert.deepEqual(calls, []);
+});
+
+test('main：目标分支不是 main 时跳过', async () => {
+  const { github, calls } = createFakeGithub({ files: [] });
+  const context = createContext();
+  context.payload.pull_request.base.ref = 'develop';
+
+  const result = await main({
+    github,
+    context,
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'skipped');
+  assert.equal(result.reason, 'base-branch');
   assert.deepEqual(calls, []);
 });
