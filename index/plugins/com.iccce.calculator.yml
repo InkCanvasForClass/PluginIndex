@@ -1,7 +1,7 @@
 id: com.iccce.calculator
 name: 计算器
-version: 1.0.0
-description: 在主界面工具栏组件库中提供计算器组件，支持四则运算、括号与实时结果预览
+version: 2.0.0
+description: 在主界面工具栏组件库中提供计算器组件，支持多种复杂云算运算、括号与实时结果预览，支持自定义按键
 author: qyq007
 entranceAssembly: ICCCalc.dll
 url: https://github.com/qyq007/ICC-CE-CALC
