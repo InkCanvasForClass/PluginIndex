@@ -502,10 +502,31 @@ async function main({ github, context, core, options }) {
   const info = (message) => (core ? core.info(message) : console.log(message));
   const warn = (message) => (core ? core.warning(message) : console.warn(message));
 
-  const pr = context && context.payload ? context.payload.pull_request : null;
+  const { owner, repo } = context.repo;
+  let pr = context && context.payload ? context.payload.pull_request : null;
+
   if (!pr) {
-    info('当前事件不是 pull_request，跳过自动审批。');
-    return { action: 'skipped', reason: 'not-a-pull-request' };
+    // workflow_dispatch：允许手动指定 PR 编号，给工作流上线前就存在的 PR 补跑。
+    const inputs = (context && context.payload && context.payload.inputs) || {};
+    const rawNumber = String(inputs.pr_number == null ? '' : inputs.pr_number).trim();
+    if (!/^\d+$/u.test(rawNumber)) {
+      info('当前事件不是 pull_request，也没有指定有效的 pr_number，跳过自动审批。');
+      return { action: 'skipped', reason: 'not-a-pull-request' };
+    }
+    const prNumber = Number(rawNumber);
+    try {
+      const { data } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+      pr = data;
+      info(`手动触发：检查 PR #${prNumber}（${pr.title}）`);
+    } catch (error) {
+      warn(`读取 PR #${prNumber} 失败：${error && error.message}`);
+      return { action: 'skipped', reason: 'pull-request-not-found' };
+    }
+  }
+
+  if (pr.user && pr.user.type === 'Bot') {
+    info('PR 由机器人创建，跳过自动审批。');
+    return { action: 'skipped', reason: 'author-is-bot' };
   }
   if (!opts.enabled) {
     info('AUTO_APPROVE_ENABLED=false，自动审批已关闭。');
@@ -524,7 +545,6 @@ async function main({ github, context, core, options }) {
     return { action: 'skipped', reason: 'head-repo-unavailable' };
   }
 
-  const { owner, repo } = context.repo;
   const headRepo = pr.head.repo;
 
   info(`检查 PR #${pr.number}：${pr.title}`);

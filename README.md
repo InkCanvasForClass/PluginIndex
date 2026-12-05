@@ -22,6 +22,10 @@ InkCanvasForClass 插件索引。插件条目位于 `index/plugins/*.yml`，`ind
 
 本工作流合入 `main` 后才生效；对工作流自身的修改同样需要人工审核。
 
+### 对已存在的 PR 补跑
+
+工作流上线前就已经打开的 PR 不会被自动检查。可以在 **Actions → Auto Approve Plugin Updates → Run workflow** 中填入 PR 编号手动补跑，也可以关闭后重新打开该 PR。
+
 ### 本地测试
 
 ```bash

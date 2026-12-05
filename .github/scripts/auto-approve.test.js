@@ -331,12 +331,35 @@ function createContext({ headSha = 'head-sha', baseSha = 'base-sha' } = {}) {
   };
 }
 
+function pullRequestData(overrides = {}) {
+  return {
+    number: 21,
+    title: '更新版本号',
+    state: 'open',
+    draft: false,
+    node_id: 'PR_node_1',
+    user: { login: 'contributor', type: 'User' },
+    head: {
+      sha: 'head-sha',
+      ref: 'patch-1',
+      repo: { owner: { login: 'contributor' }, name: 'PluginIndex' },
+    },
+    base: {
+      sha: 'base-sha',
+      ref: 'main',
+      repo: { owner: { login: 'InkCanvasForClass' }, name: 'PluginIndex' },
+    },
+    ...overrides,
+  };
+}
+
 function createFakeGithub({
   files = [],
   baseFiles = {},
   headFiles = {},
   reviews = [],
   comments = [],
+  pullRequest = null,
   mergeError = null,
   mergeErrors = [],
   dispatchError = null,
@@ -347,6 +370,15 @@ function createFakeGithub({
     paginate: async (method, params) => (await method(params)).data,
     rest: {
       pulls: {
+        get: async (params) => {
+          calls.push(['getPull', params]);
+          if (!pullRequest) {
+            const error = new Error('Not Found');
+            error.status = 404;
+            throw error;
+          }
+          return { data: pullRequest };
+        },
         listFiles: async (params) => {
           calls.push(['listFiles', params]);
           return { data: files };
@@ -652,6 +684,68 @@ test('main：AUTO_APPROVE_ENABLED=false 时什么都不做', async () => {
 
   assert.equal(result.action, 'skipped');
   assert.deepEqual(calls, []);
+});
+
+test('main：workflow_dispatch 指定 PR 编号时补跑并自动合并', async () => {
+  const { github, calls } = createFakeGithub({
+    pullRequest: pullRequestData(),
+    files: [{ filename: PLUGIN_PATH, status: 'modified' }],
+    baseFiles: { [PLUGIN_PATH]: pluginYaml() },
+    headFiles: { [PLUGIN_PATH]: pluginYaml({ version: '2.0.0' }) },
+  });
+
+  const result = await main({
+    github,
+    context: {
+      repo: { owner: 'InkCanvasForClass', repo: 'PluginIndex' },
+      payload: { inputs: { pr_number: '21' } },
+    },
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'auto-approved');
+  assert.equal(result.merged, true);
+  assert.equal(callNames(calls)[0], 'getPull');
+  assert.equal(calls.find(([name]) => name === 'getPull')[1].pull_number, 21);
+});
+
+test('main：workflow_dispatch 的 PR 编号无效时跳过', async () => {
+  const { github, calls } = createFakeGithub();
+
+  const result = await main({
+    github,
+    context: {
+      repo: { owner: 'InkCanvasForClass', repo: 'PluginIndex' },
+      payload: { inputs: { pr_number: '21; rm -rf /' } },
+    },
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'skipped');
+  assert.deepEqual(calls, []);
+});
+
+test('main：workflow_dispatch 指定的 PR 已关闭时跳过', async () => {
+  const { github, calls } = createFakeGithub({
+    pullRequest: pullRequestData({ state: 'closed' }),
+    files: [{ filename: PLUGIN_PATH, status: 'modified' }],
+  });
+
+  const result = await main({
+    github,
+    context: {
+      repo: { owner: 'InkCanvasForClass', repo: 'PluginIndex' },
+      payload: { inputs: { pr_number: '21' } },
+    },
+    core: createCore(),
+    options: { enabled: true, autoMerge: true, allowedFields: ['version', 'description'] },
+  });
+
+  assert.equal(result.action, 'skipped');
+  assert.ok(!callNames(calls).includes('merge'));
+  assert.ok(!callNames(calls).includes('createReview'));
 });
 
 test('main：草稿 PR 跳过', async () => {
