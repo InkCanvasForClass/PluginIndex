@@ -1,6 +1,6 @@
 id: com.iccce.dictation
 name: 听写助手
-version: 1.5.0
+version: 1.0.0
 description: 语文 / 英语课堂听写：分学科词库、词库源像插件市场一样可切换（含两个只读官方源，可自建源）、大屏准备与跟读投影（全屏 / 缩放 / 置顶）、独立听写窗口不被主界面挡住、本地 SAPI 语音合成并支持接入外部 TTS 程序（edge-tts / piper）、docx / txt 导入、结束后按报读顺序导出 txt
 author: qyq007
 entranceAssembly: IccCeDictation.dll
