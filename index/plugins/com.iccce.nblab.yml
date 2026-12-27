@@ -1,0 +1,13 @@
+id: com.iccce.nblab
+name: NB实验室
+version: 1.0.0
+description: NB 实验室（NOBOOK 虚拟实验） 全屏组件。
+author: qyq007
+entranceAssembly: ICCNBLab.dll
+url: https://github.com/qyq007/ICC-CE-NBLAB
+repoOwner: qyq007
+repoName: ICC-CE-NBLab
+downloadPath: releases/download/v{version}/com.iccce.nblab.icpx
+iconPath: ""
+readmePath: README.md
+dependencies: []
